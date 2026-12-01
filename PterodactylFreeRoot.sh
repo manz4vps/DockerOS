@@ -1,3 +1,4 @@
+
 const https = require("https");
 const fs = require("fs");
 const path = require("path");
@@ -7,11 +8,9 @@ const readline = require("readline");
 const BASE = __dirname;
 const PROOT = path.join(BASE, "proot");
 const LAST_DISTRO_FILE = path.join(BASE, ".last-distro");
-const IMAGE_SERVER = "https://images.linuxcontainers.org";
 
-// =====================================
-// DETEKSI ARSITEKTUR
-// =====================================
+const UBUNTU_SERVER = "https://cdimage.ubuntu.com/ubuntu-base/releases";
+const DEBIAN_SERVER = "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts";
 
 const ARCH_MAP = {
     x64: "amd64",
@@ -24,6 +23,13 @@ const ARCH_MAP = {
     ia32: "i386",
     i386: "i386",
     x86: "i386"
+};
+
+const DEBIAN_ARCH = {
+    amd64: "amd64",
+    arm64: "arm64v8",
+    armhf: "arm32v7",
+    i386: "i386"
 };
 
 function detectArchitecture() {
@@ -48,6 +54,7 @@ function detectArchitecture() {
 
         if (result.status === 0) {
             const machine = result.stdout.trim().toLowerCase();
+
             if (ARCH_MAP[machine]) return ARCH_MAP[machine];
         }
     } catch {}
@@ -63,21 +70,54 @@ if (!ARCH) {
 }
 
 // =====================================
-// DAFTAR DISTRO
+// DISTRO
 // =====================================
 
 const DISTROS = {
     debian: [
-        { name: "Debian 13 Trixie", distro: "debian", version: "trixie", id: "debian13" },
-        { name: "Debian 12 Bookworm", distro: "debian", version: "bookworm", id: "debian12" },
-        { name: "Debian 11 Bullseye", distro: "debian", version: "bullseye", id: "debian11" },
-        { name: "Debian 10 Buster", distro: "debian", version: "buster", id: "debian10" }
+        {
+            name: "Debian 13 Trixie",
+            distro: "debian",
+            version: "trixie",
+            id: "debian13"
+        },
+        {
+            name: "Debian 12 Bookworm",
+            distro: "debian",
+            version: "bookworm",
+            id: "debian12"
+        }
     ],
+
     ubuntu: [
-        { name: "Ubuntu 26.04 Resolute", distro: "ubuntu", version: "resolute", id: "ubuntu26" },
-        { name: "Ubuntu 24.04 Noble", distro: "ubuntu", version: "noble", id: "ubuntu24" },
-        { name: "Ubuntu 22.04 Jammy", distro: "ubuntu", version: "jammy", id: "ubuntu22" },
-        { name: "Ubuntu 20.04 Focal", distro: "ubuntu", version: "focal", id: "ubuntu20" }
+        {
+            name: "Ubuntu 26.04 Resolute",
+            distro: "ubuntu",
+            version: "resolute",
+            release: "26.04",
+            id: "ubuntu26"
+        },
+        {
+            name: "Ubuntu 24.04 Noble",
+            distro: "ubuntu",
+            version: "noble",
+            release: "24.04",
+            id: "ubuntu24"
+        },
+        {
+            name: "Ubuntu 22.04 Jammy",
+            distro: "ubuntu",
+            version: "jammy",
+            release: "22.04",
+            id: "ubuntu22"
+        },
+        {
+            name: "Ubuntu 20.04 Focal",
+            distro: "ubuntu",
+            version: "focal",
+            release: "20.04",
+            id: "ubuntu20"
+        }
     ]
 };
 
@@ -89,7 +129,7 @@ const ALL_DISTROS = [
 const ROOTFS_CACHE = new Map();
 
 // =====================================
-// INPUT MENU
+// INPUT
 // =====================================
 
 function ask(question) {
@@ -135,7 +175,7 @@ function request(url, redirects = 10, method = "GET") {
         const req = https.request(parsed, {
             method,
             headers: {
-                "User-Agent": "Linux-Rootfs-Installer/3.0"
+                "User-Agent": "Linux-Rootfs-Installer/4.0"
             },
             timeout: 60000
         }, res => {
@@ -148,19 +188,29 @@ function request(url, redirects = 10, method = "GET") {
                 }
 
                 return resolve(
-                    request(new URL(location, url).href, redirects - 1, method)
+                    request(
+                        new URL(location, url).href,
+                        redirects - 1,
+                        method
+                    )
                 );
             }
 
             if (res.statusCode < 200 || res.statusCode >= 300) {
                 res.resume();
-                return reject(new Error("HTTP " + res.statusCode + ": " + url));
+
+                return reject(
+                    new Error("HTTP " + res.statusCode + ": " + url)
+                );
             }
 
             resolve(res);
         });
 
-        req.on("timeout", () => req.destroy(new Error("Koneksi timeout.")));
+        req.on("timeout", () => {
+            req.destroy(new Error("Koneksi timeout."));
+        });
+
         req.on("error", reject);
         req.end();
     });
@@ -183,7 +233,9 @@ async function download(url, destination) {
 
         response.pipe(file);
 
-        file.on("finish", () => file.close(resolve));
+        file.on("finish", () => {
+            file.close(resolve);
+        });
 
         file.on("error", error => {
             fs.rmSync(destination, { force: true });
@@ -197,7 +249,10 @@ async function download(url, destination) {
         });
     });
 
-    if (!fs.existsSync(destination) || fs.statSync(destination).size === 0) {
+    if (
+        !fs.existsSync(destination) ||
+        fs.statSync(destination).size === 0
+    ) {
         fs.rmSync(destination, { force: true });
         throw new Error("Download kosong.");
     }
@@ -206,7 +261,35 @@ async function download(url, destination) {
 }
 
 // =====================================
+// ASYNC COMMAND
+// =====================================
+
+function run(command, args, options = {}) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(command, args, {
+            stdio: "inherit",
+            ...options
+        });
+
+        child.on("error", reject);
+
+        child.on("close", code => {
+            if (code === 0) {
+                resolve();
+            } else {
+                reject(
+                    new Error(
+                        `${command} berhenti dengan kode ${code}`
+                    )
+                );
+            }
+        });
+    });
+}
+
+// =====================================
 // ROOTFS URL
+// SEMUA TAR.GZ
 // =====================================
 
 async function findRootfsURL(config) {
@@ -214,40 +297,53 @@ async function findRootfsURL(config) {
         return ROOTFS_CACHE.get(config.id);
     }
 
-    const base =
-        `${IMAGE_SERVER}/images/${config.distro}/${config.version}/${ARCH}/default/`;
+    let url;
 
-    console.log("\nMengambil daftar build rootfs...");
+    console.log("\nMencari rootfs...");
     console.log("Distro:", config.name);
     console.log("Arsitektur:", ARCH);
 
-    const response = await request(base);
+    if (config.distro === "ubuntu") {
+        if (!["amd64", "arm64", "armhf"].includes(ARCH)) {
+            throw new Error(
+                "Ubuntu Base tidak menyediakan arsitektur " + ARCH
+            );
+        }
 
-    let html = "";
+        const base =
+            `${UBUNTU_SERVER}/${config.version}/release/`;
 
-    for await (const chunk of response) {
-        html += chunk.toString();
+        const filename =
+            `ubuntu-base-${config.release}-base-${ARCH}.tar.gz`;
+
+        url = base + filename;
     }
 
-    const versions = [
-        ...html.matchAll(/href=["']?(20\d{6}_[^"'/?]+)\/?["']?/g)
-    ]
-        .map(match => match[1])
-        .filter((value, index, array) => array.indexOf(value) === index)
-        .sort()
-        .reverse();
+    else if (config.distro === "debian") {
+        const debianArch = DEBIAN_ARCH[ARCH];
 
-    if (!versions.length) {
-        throw new Error("Tidak ditemukan direktori build untuk " + config.name);
+        if (!debianArch) {
+            throw new Error(
+                "Debian tidak mendukung arsitektur " + ARCH
+            );
+        }
+
+        url =
+            `${DEBIAN_SERVER}/dist-${debianArch}/` +
+            `${config.version}/oci/blobs/rootfs.tar.gz`;
     }
 
-    const selectedVersion = versions[0];
-    const url = `${base}${selectedVersion}/rootfs.tar.xz`;
+    else {
+        throw new Error("Distro tidak dikenal.");
+    }
+
+    console.log("\nMemeriksa URL rootfs...");
+
+    const response = await request(url, 10, "HEAD");
+    response.resume();
 
     ROOTFS_CACHE.set(config.id, url);
 
-    console.log("\nBuild terbaru ditemukan:");
-    console.log(selectedVersion);
     console.log("\nURL ROOTFS:");
     console.log(url);
 
@@ -255,24 +351,26 @@ async function findRootfsURL(config) {
 }
 
 async function getRootfsURL(config) {
-    console.log("\nMenyiapkan rootfs:", config.name);
+    console.log("\nMenyiapkan:", config.name);
     console.log("Arsitektur:", ARCH);
-    return await findRootfsURL(config);
+
+    return findRootfsURL(config);
 }
 
 // =====================================
-// PROOT MULTI ARCHITECTURE
+// PROOT
 // =====================================
 
 const PROOT_URLS = {
-    amd64: "https://github.com/upleung/proot-releases/releases/latest/download/proot-v5.5.0-x86_64-static",
-    arm64: "https://github.com/upleung/proot-releases/releases/latest/download/proot-v5.5.0-aarch64-static",
-    armhf: "https://github.com/upleung/proot-releases/releases/latest/download/proot-v5.5.0-arm-static"
-};
+    amd64:
+        "https://github.com/upleung/proot-releases/releases/latest/download/proot-v5.5.0-x86_64-static",
 
-// =====================================
-// VALIDASI PROOT
-// =====================================
+    arm64:
+        "https://github.com/upleung/proot-releases/releases/latest/download/proot-v5.5.0-aarch64-static",
+
+    armhf:
+        "https://github.com/upleung/proot-releases/releases/latest/download/proot-v5.5.0-arm-static"
+};
 
 function validateProot(binary) {
     if (!fs.existsSync(binary)) return false;
@@ -290,10 +388,6 @@ function validateProot(binary) {
     }
 }
 
-// =====================================
-// INSTALL PROOT
-// =====================================
-
 async function installProot() {
     console.log("\n================================");
     console.log("PROOT INSTALLER");
@@ -303,35 +397,39 @@ async function installProot() {
     const url = PROOT_URLS[ARCH];
 
     if (!url) {
-        throw new Error("Binary PRoot tidak tersedia untuk arsitektur " + ARCH);
+        throw new Error(
+            "Binary PRoot tidak tersedia untuk " + ARCH
+        );
     }
 
     if (fs.existsSync(PROOT)) {
         console.log("\nMemeriksa PRoot lokal...");
 
         if (validateProot(PROOT)) {
-            console.log("PRoot lokal cocok dan bisa dijalankan!");
+            console.log("PRoot lokal cocok!");
             return PROOT;
         }
 
-        console.log("PRoot lokal tidak cocok atau rusak.");
         fs.rmSync(PROOT, { force: true });
     }
 
-    const systemProot = spawnSync("sh", ["-c", "command -v proot"], {
-        encoding: "utf8"
-    });
+    const systemProot = spawnSync(
+        "sh",
+        ["-c", "command -v proot"],
+        { encoding: "utf8" }
+    );
 
     if (systemProot.status === 0) {
         const systemPath = systemProot.stdout.trim();
 
         if (systemPath && validateProot(systemPath)) {
-            console.log("Menggunakan PRoot sistem yang kompatibel.");
+            console.log("Menggunakan PRoot sistem.");
             return systemPath;
         }
     }
 
-    console.log("\nMengunduh PRoot khusus:", ARCH);
+    console.log("\nMengunduh PRoot:", ARCH);
+
     await download(url, PROOT);
     fs.chmodSync(PROOT, 0o755);
 
@@ -341,21 +439,27 @@ async function installProot() {
     }
 
     console.log("\nPRoot berhasil dipasang!");
+
     return PROOT;
 }
 
 // =====================================
-// KONFIGURASI DNS
+// DNS
 // =====================================
 
 function configureDNS(rootfs) {
     const etc = path.join(rootfs, "etc");
+
     fs.mkdirSync(etc, { recursive: true });
 
     const resolv = path.join(etc, "resolv.conf");
+
     fs.rmSync(resolv, { force: true });
 
-    fs.writeFileSync(resolv, "nameserver 1.1.1.1\nnameserver 8.8.8.8\n");
+    fs.writeFileSync(
+        resolv,
+        "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
+    );
 }
 
 // =====================================
@@ -364,9 +468,13 @@ function configureDNS(rootfs) {
 
 function configureHostname(rootfs, config) {
     const etc = path.join(rootfs, "etc");
+
     fs.mkdirSync(etc, { recursive: true });
 
-    fs.writeFileSync(path.join(etc, "hostname"), config.id + "\n");
+    fs.writeFileSync(
+        path.join(etc, "hostname"),
+        config.id + "\n"
+    );
 
     fs.writeFileSync(
         path.join(etc, "hosts"),
@@ -385,9 +493,13 @@ function configureHostname(rootfs, config) {
 function configureGroups(rootfs) {
     const groupFile = path.join(rootfs, "etc", "group");
 
-    fs.mkdirSync(path.dirname(groupFile), { recursive: true });
+    fs.mkdirSync(path.dirname(groupFile), {
+        recursive: true
+    });
 
-    if (!fs.existsSync(groupFile)) fs.writeFileSync(groupFile, "");
+    if (!fs.existsSync(groupFile)) {
+        fs.writeFileSync(groupFile, "");
+    }
 
     let content = fs.readFileSync(groupFile, "utf8");
 
@@ -401,7 +513,10 @@ function configureGroups(rootfs) {
 
     function addGid(value) {
         const gid = Number(value);
-        if (Number.isInteger(gid) && gid >= 0) gids.add(gid);
+
+        if (Number.isInteger(gid) && gid >= 0) {
+            gids.add(gid);
+        }
     }
 
     try {
@@ -409,16 +524,27 @@ function configureGroups(rootfs) {
             process.getgroups().forEach(addGid);
         }
 
-        if (typeof process.getgid === "function") addGid(process.getgid());
-        if (typeof process.getegid === "function") addGid(process.getegid());
+        if (typeof process.getgid === "function") {
+            addGid(process.getgid());
+        }
+
+        if (typeof process.getegid === "function") {
+            addGid(process.getegid());
+        }
     } catch {}
 
     try {
-        const status = fs.readFileSync("/proc/self/status", "utf8");
+        const status = fs.readFileSync(
+            "/proc/self/status",
+            "utf8"
+        );
+
         const gidLine = status.match(/^Gid:\s+(.+)$/m);
         const groupsLine = status.match(/^Groups:\s*(.*)$/m);
 
-        if (gidLine) gidLine[1].trim().split(/\s+/).forEach(addGid);
+        if (gidLine) {
+            gidLine[1].trim().split(/\s+/).forEach(addGid);
+        }
 
         if (groupsLine && groupsLine[1].trim()) {
             groupsLine[1].trim().split(/\s+/).forEach(addGid);
@@ -439,7 +565,6 @@ function configureGroups(rootfs) {
 
 // =====================================
 // BASH TERMINAL
-// DUA BARIS + DIREKTORI DINAMIS
 // =====================================
 
 function configureBash(rootfs, config) {
@@ -448,7 +573,10 @@ function configureBash(rootfs, config) {
     fs.mkdirSync(root, { recursive: true });
 
     const bashrc = path.join(root, ".bashrc");
-    const terminalRC = path.join(root, ".rootfs-terminal.bashrc");
+    const terminalRC = path.join(
+        root,
+        ".rootfs-terminal.bashrc"
+    );
 
     const markerStart = "# ROOTFS_INSTALLER_PROMPT_START";
     const markerEnd = "# ROOTFS_INSTALLER_PROMPT_END";
@@ -456,8 +584,8 @@ function configureBash(rootfs, config) {
     const promptConfig = `
 ${markerStart}
 case "$-" in
-    *i*) ;;
-    *) return ;;
+*i*) ;;
+*) return ;;
 esac
 
 unset PROMPT_COMMAND
@@ -473,15 +601,25 @@ ${markerEnd}
         bashrcContent = fs.readFileSync(bashrc, "utf8");
     }
 
-    const escapedStart = markerStart.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const escapedEnd = markerEnd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escapedStart = markerStart.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+    );
+
+    const escapedEnd = markerEnd.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+    );
 
     const managedBlock = new RegExp(
         `${escapedStart}[\\s\\S]*?${escapedEnd}`,
         "g"
     );
 
-    bashrcContent = bashrcContent.replace(managedBlock, "").trimEnd();
+    bashrcContent = bashrcContent
+        .replace(managedBlock, "")
+        .trimEnd();
+
     bashrcContent += "\n\n" + promptConfig.trim() + "\n";
 
     fs.writeFileSync(bashrc, bashrcContent);
@@ -515,11 +653,16 @@ PS2='> '
 }
 
 // =====================================
-// APT CONFIGURATION
+// APT CONFIG
 // =====================================
 
 function configureAPT(rootfs) {
-    const aptConfig = path.join(rootfs, "etc", "apt", "apt.conf.d");
+    const aptConfig = path.join(
+        rootfs,
+        "etc",
+        "apt",
+        "apt.conf.d"
+    );
 
     fs.mkdirSync(aptConfig, { recursive: true });
 
@@ -546,28 +689,21 @@ function configureRepositories(config, rootfs) {
     let sources = "";
 
     if (config.distro === "debian") {
-        if (config.version === "buster") {
-            sources = [
-                "deb http://archive.debian.org/debian buster main contrib non-free",
-                "deb http://archive.debian.org/debian-security buster/updates main contrib non-free"
-            ].join("\n");
-        } else {
-            const components = config.version === "bullseye"
-                ? "main contrib non-free"
-                : "main contrib non-free non-free-firmware";
+        const components =
+            "main contrib non-free non-free-firmware";
 
-            sources = [
-                `deb http://deb.debian.org/debian ${config.version} ${components}`,
-                `deb http://deb.debian.org/debian ${config.version}-updates ${components}`,
-                `deb http://security.debian.org/debian-security ${config.version}-security ${components}`
-            ].join("\n");
-        }
+        sources = [
+            `deb http://deb.debian.org/debian ${config.version} ${components}`,
+            `deb http://deb.debian.org/debian ${config.version}-updates ${components}`,
+            `deb http://security.debian.org/debian-security ${config.version}-security ${components}`
+        ].join("\n");
     }
 
     if (config.distro === "ubuntu") {
-        const mirror = ARCH === "arm64" || ARCH === "armhf"
-            ? "http://ports.ubuntu.com/ubuntu-ports"
-            : "http://archive.ubuntu.com/ubuntu";
+        const mirror =
+            ARCH === "arm64" || ARCH === "armhf"
+                ? "http://ports.ubuntu.com/ubuntu-ports"
+                : "http://archive.ubuntu.com/ubuntu";
 
         if (config.version === "focal") {
             sources = [
@@ -585,7 +721,10 @@ function configureRepositories(config, rootfs) {
         }
     }
 
-    fs.writeFileSync(path.join(apt, "sources.list"), sources + "\n");
+    fs.writeFileSync(
+        path.join(apt, "sources.list"),
+        sources + "\n"
+    );
 }
 
 // =====================================
@@ -595,8 +734,10 @@ function configureRepositories(config, rootfs) {
 function isInstalled(config) {
     const rootfs = path.join(BASE, config.id);
 
-    return fs.existsSync(path.join(rootfs, "bin")) &&
-        fs.existsSync(path.join(rootfs, "etc"));
+    return (
+        fs.existsSync(path.join(rootfs, "bin")) &&
+        fs.existsSync(path.join(rootfs, "etc"))
+    );
 }
 
 function getInstalledDistros() {
@@ -605,6 +746,7 @@ function getInstalledDistros() {
 
 function getExistingContainer() {
     const installed = getInstalledDistros();
+
     return installed.length > 0 ? installed[0] : null;
 }
 
@@ -614,8 +756,14 @@ function getLastDistro() {
     if (!installed.length) return null;
 
     try {
-        const lastId = fs.readFileSync(LAST_DISTRO_FILE, "utf8").trim();
-        const last = installed.find(distro => distro.id === lastId);
+        const lastId = fs.readFileSync(
+            LAST_DISTRO_FILE,
+            "utf8"
+        ).trim();
+
+        const last = installed.find(
+            distro => distro.id === lastId
+        );
 
         if (last) return last;
     } catch {}
@@ -629,14 +777,23 @@ function saveLastDistro(config) {
 
 // =====================================
 // INSTALL ROOTFS
+// SEMUA TAR.GZ
 // =====================================
 
 async function installRootfs(config) {
     const rootfs = path.join(BASE, config.id);
-    const archive = path.join(BASE, config.id + ".tar.xz");
+
+    const archive = path.join(
+        BASE,
+        config.id + ".tar.gz"
+    );
 
     if (isInstalled(config)) {
-        console.log(config.name + " sudah terinstall. Membuka instalasi yang ada.");
+        console.log(
+            config.name +
+            " sudah terinstall. Membuka instalasi yang ada."
+        );
+
         return rootfs;
     }
 
@@ -644,42 +801,56 @@ async function installRootfs(config) {
 
     if (existing) {
         throw new Error(
-            `Container ${existing.name} sudah terpasang. Gunakan Reset All untuk mengganti distro.`
+            `Container ${existing.name} sudah terpasang. ` +
+            "Gunakan Reset All untuk mengganti distro."
         );
     }
 
     if (fs.existsSync(rootfs)) {
-        fs.rmSync(rootfs, { recursive: true, force: true });
+        fs.rmSync(rootfs, {
+            recursive: true,
+            force: true
+        });
     }
 
     fs.mkdirSync(rootfs, { recursive: true });
 
-    const url = await getRootfsURL(config);
+    try {
+        const url = await getRootfsURL(config);
 
-    await download(url, archive);
+        await download(url, archive);
 
-    console.log("\nMengekstrak", config.name, "...");
+        console.log("\nMengekstrak", config.name, "...");
 
-    const result = spawnSync("tar", ["-xJf", archive, "-C", rootfs], {
-        stdio: "inherit"
-    });
+        await run("tar", [
+            "-xzf",
+            archive,
+            "-C",
+            rootfs
+        ]);
 
-    if (result.status !== 0) {
         fs.rmSync(archive, { force: true });
-        fs.rmSync(rootfs, { recursive: true, force: true });
-        throw new Error("Ekstraksi rootfs gagal.");
+
+        if (!isInstalled(config)) {
+            throw new Error(
+                "Rootfs tidak lengkap setelah ekstraksi."
+            );
+        }
+
+        console.log("\nRootfs berhasil dipasang!");
+
+        return rootfs;
+
+    } catch (error) {
+        fs.rmSync(archive, { force: true });
+
+        fs.rmSync(rootfs, {
+            recursive: true,
+            force: true
+        });
+
+        throw error;
     }
-
-    fs.rmSync(archive, { force: true });
-
-    if (!isInstalled(config)) {
-        fs.rmSync(rootfs, { recursive: true, force: true });
-        throw new Error("Rootfs tidak lengkap setelah ekstraksi.");
-    }
-
-    console.log("\nRootfs berhasil dipasang!");
-
-    return rootfs;
 }
 
 // =====================================
@@ -738,7 +909,11 @@ async function startLinux(config) {
 
     await new Promise((resolve, reject) => {
         child.once("error", error => {
-            reject(new Error("Gagal menjalankan PRoot: " + error.message));
+            reject(
+                new Error(
+                    "Gagal menjalankan PRoot: " + error.message
+                )
+            );
         });
 
         child.once("exit", (code, signal) => {
@@ -747,7 +922,9 @@ async function startLinux(config) {
             console.log("Linux berhenti.");
             console.log("Exit code:", code);
 
-            if (signal) console.log("Signal:", signal);
+            if (signal) {
+                console.log("Signal:", signal);
+            }
 
             resolve();
         });
@@ -765,6 +942,7 @@ async function loginDirect() {
 
     if (!config) {
         console.log("Belum ada container yang terinstall.");
+
         await ask("Tekan Enter untuk kembali...");
         return;
     }
@@ -773,7 +951,12 @@ async function loginDirect() {
         await startLinux(config);
     } catch (error) {
         clearTerminal();
-        console.error("GAGAL MASUK:", error.message);
+
+        console.error(
+            "GAGAL MASUK:",
+            error.message
+        );
+
         await ask("Tekan Enter untuk kembali...");
     }
 }
@@ -786,14 +969,19 @@ async function resetAll() {
     clearTerminal();
 
     console.log("========== RESET ALL ==========");
-    console.log("Semua isi folder akan dihapus kecuali index.js!");
+    console.log(
+        "Semua isi folder akan dihapus kecuali index.js!"
+    );
 
-    const answer = await ask("Ketik RESET untuk melanjutkan:");
+    const answer = await ask(
+        "Ketik RESET untuk melanjutkan:"
+    );
 
     fakeEnter();
 
     if (answer !== "RESET") {
         console.log("Reset dibatalkan.");
+
         await ask("Tekan Enter untuk kembali...");
         return;
     }
@@ -806,8 +994,13 @@ async function resetAll() {
         if (target === protectedFile) continue;
 
         try {
-            fs.rmSync(target, { recursive: true, force: true });
+            fs.rmSync(target, {
+                recursive: true,
+                force: true
+            });
+
             console.log("Dihapus:", item);
+
         } catch (error) {
             console.log("Gagal:", item, error.message);
         }
@@ -834,7 +1027,10 @@ async function versionMenu(type) {
 
         const existing = getExistingContainer();
 
-        console.log("========== " + type.toUpperCase() + " ==========");
+        console.log(
+            "========== " + type.toUpperCase() + " =========="
+        );
+
         console.log("Arsitektur:", ARCH);
         console.log("");
 
@@ -847,7 +1043,9 @@ async function versionMenu(type) {
                 status = " [DIKUNCI]";
             }
 
-            console.log(`${index + 1}. ${distro.name}${status}`);
+            console.log(
+                `${index + 1}. ${distro.name}${status}`
+            );
         });
 
         console.log("");
@@ -863,18 +1061,25 @@ async function versionMenu(type) {
 
         if (!config) {
             console.log("Pilihan tidak valid.");
+
             await ask("Tekan Enter untuk lanjut...");
             continue;
         }
 
         if (isInstalled(config)) {
-            console.log("\n" + config.name + " sudah terinstall!");
-            console.log("Membuka terminal yang sudah terpasang...");
+            console.log(
+                "\n" + config.name + " sudah terinstall!"
+            );
+
+            console.log(
+                "Membuka terminal yang sudah terpasang..."
+            );
 
             try {
                 await startLinux(config);
             } catch (error) {
                 console.error("ERROR:", error.message);
+
                 await ask("Tekan Enter untuk kembali...");
             }
 
@@ -885,9 +1090,19 @@ async function versionMenu(type) {
 
         if (current) {
             console.log("\nINSTALLASI DITOLAK!");
-            console.log("Container yang sudah terpasang:", current.name);
-            console.log("Kamu hanya boleh menggunakan satu container.");
-            console.log("Gunakan Reset All jika ingin mengganti distro.");
+
+            console.log(
+                "Container yang sudah terpasang:",
+                current.name
+            );
+
+            console.log(
+                "Kamu hanya boleh menggunakan satu container."
+            );
+
+            console.log(
+                "Gunakan Reset All jika ingin mengganti distro."
+            );
 
             await ask("Tekan Enter untuk kembali...");
             continue;
@@ -897,7 +1112,12 @@ async function versionMenu(type) {
             await startLinux(config);
         } catch (error) {
             clearTerminal();
-            console.error("\nINSTALLASI GAGAL:", error.message);
+
+            console.error(
+                "\nINSTALLASI GAGAL:",
+                error.message
+            );
+
             await ask("Tekan Enter untuk kembali...");
         }
     }
@@ -919,17 +1139,23 @@ async function main() {
 
         console.log("Arsitektur terdeteksi:", ARCH);
         console.log("");
+
         console.log("1. Debian");
         console.log("2. Ubuntu");
 
         if (current) {
-            console.log(`3. Masuk Terminal (${current.name})`);
+            console.log(
+                `3. Masuk Terminal (${current.name})`
+            );
         } else {
-            console.log("3. Masuk Terminal [BELUM ADA CONTAINER]");
+            console.log(
+                "3. Masuk Terminal [BELUM ADA CONTAINER]"
+            );
         }
 
         console.log("4. Reset All");
         console.log("0. Keluar");
+
         console.log("================================");
 
         const choice = await ask("Pilih:");
@@ -944,14 +1170,19 @@ async function main() {
 
         if (choice === "1") {
             await versionMenu("debian");
+
         } else if (choice === "2") {
             await versionMenu("ubuntu");
+
         } else if (choice === "3") {
             await loginDirect();
+
         } else if (choice === "4") {
             await resetAll();
+
         } else {
             console.log("Pilihan tidak valid.");
+
             await ask("Tekan Enter untuk lanjut...");
         }
     }
@@ -963,5 +1194,9 @@ async function main() {
 
 main().catch(error => {
     clearTerminal();
-    console.error("\nERROR:", error.message);
+
+    console.error(
+        "\nERROR:",
+        error.message
+    );
 });
