@@ -604,7 +604,7 @@ async function loginDirect() {
 async function resetAll() {
     clearTerminal();
     console.log("========== RESET ALL ==========");
-    console.log("Semua isi folder akan dihapus kecuali index.js!");
+    console.log("Semua isi folder akan dihapus kecuali index.js, node, dan server.jar!");
 
     const answer = await ask("Ketik RESET untuk melanjutkan:");
     fakeEnter();
@@ -615,11 +615,14 @@ async function resetAll() {
         return;
     }
 
-    const protectedFile = path.resolve(__filename);
+    const protectedItems = new Set([path.basename(__filename), "node", "server.jar"]);
 
     for (const item of fs.readdirSync(BASE)) {
+        if (protectedItems.has(item)) {
+            console.log("Dipertahankan:", item);
+            continue;
+        }
         const target = path.resolve(BASE, item);
-        if (target === protectedFile) continue;
 
         try {
             fs.rmSync(target, { recursive: true, force: true });
@@ -630,7 +633,7 @@ async function resetAll() {
     }
 
     ROOTFS_CACHE.clear();
-    console.log("\nReset selesai! index.js aman.");
+    console.log("\nReset selesai! File yang dilindungi aman.");
     await ask("Tekan Enter untuk kembali...");
 }
 
