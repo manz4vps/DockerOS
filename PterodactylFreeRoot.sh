@@ -65,7 +65,7 @@ const ROOTFS_CACHE = new Map();
 function ask(question) {
     return new Promise(resolve => {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        rl.question(question + " ", answer => {
+        rl.question(question + "\n", answer => {
             rl.close();
             resolve(answer.trim());
         });
@@ -606,10 +606,10 @@ async function resetAll() {
     console.log("========== RESET ALL ==========");
     console.log("Semua isi folder akan dihapus kecuali index.js, node, dan server.jar!");
 
-    const answer = await ask("Ketik RESET untuk melanjutkan:");
+    const answer = await ask("Lanjut reset? (y/n)");
     fakeEnter();
 
-    if (answer !== "RESET") {
+    if (answer.toLowerCase() !== "y") {
         console.log("Reset dibatalkan.");
         await ask("Tekan Enter untuk kembali...");
         return;
